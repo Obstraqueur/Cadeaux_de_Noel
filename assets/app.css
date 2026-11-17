@@ -227,6 +227,17 @@ img { max-width: 100%; }
   .ideaform { grid-template-columns: 1fr 1fr; }
   .ideaform .field--title, .ideaform .field--details, .ideaform__actions, .ideaform .formerror { grid-column: 1 / -1; }
 }
+.ideaform .field--image { grid-column: 1 / -1; }
+.field__label { font-weight: 700; font-size: .95rem; }
+.imgpick { display: grid; gap: 8px; justify-items: start; padding: 12px; border: 1.5px dashed var(--line); border-radius: 14px; background: var(--bg, #fff); }
+.imgpick__img { max-width: min(100%, 260px); max-height: 200px; border-radius: 10px; border: 1px solid var(--line); background: #fff; object-fit: contain; }
+.imgpick__img[hidden] { display: none; }
+.imgpick__btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.imgpick__choose { cursor: pointer; }
+.imgpick .field__help { margin: 0; }
+.tag__thumb--photo { width: 96px; height: 96px; }
+.tag__thumb--photo img { object-fit: cover; }
+.tag__details a { color: var(--primary); text-decoration: underline; }
 .ideaform__actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ---------- l'étiquette cadeau ---------- */

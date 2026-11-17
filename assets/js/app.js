@@ -1,6 +1,6 @@
 // Cadeaux de Noël — application (pages statiques + Supabase).
-import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261114135417";
-import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261114135417";
+import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261117182212";
+import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261117182212";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "cadeaux-de-noel" },
@@ -73,6 +73,51 @@ async function linkPreview(url) {
   } catch { return ""; }
 }
 
+// Image d'une idée : collée (Ctrl+V) ou choisie, réduite à 1200 px puis envoyée dans l'espace « idees ».
+const IMG_BUCKET = "idees";
+const uuid4 = () => crypto.randomUUID?.() || "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+  (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+const isUpload = (u) => !!u && u.includes(`/storage/v1/object/public/${IMG_BUCKET}/`);
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error("Cette image ne peut pas être lue."); });
+  const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.85));
+}
+function setFormImage(form, file) {
+  const box = form.querySelector("[data-imgpick]");
+  if (!box) return;
+  form._img = { file, removed: !file };
+  const img = box.querySelector(".imgpick__img");
+  if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  img.src = file ? URL.createObjectURL(file) : "";
+  img.hidden = !file;
+  box.querySelector(".imgpick__remove").hidden = !file;
+  box.querySelector(".imgpick__choose span").textContent = file ? "Changer l'image" : "Ajouter une image";
+}
+async function takeImage(form, file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  try { setFormImage(form, await shrinkImage(file)); } catch (err) { toast(err.message, "error"); }
+}
+// Renvoie l'adresse de la nouvelle image, "" si elle a été retirée, undefined si rien n'a changé.
+async function saveFormImage(form, famId, old = "") {
+  const st = form._img;
+  if (!st) return undefined;
+  let url = "";
+  if (st.file) {
+    const path = `${famId}/${uuid4()}.jpg`;
+    const { error } = await sb.storage.from(IMG_BUCKET).upload(path, st.file, { contentType: "image/jpeg", upsert: false });
+    if (error) throw new Error("L'image n'a pas pu être envoyée.");
+    url = sb.storage.from(IMG_BUCKET).getPublicUrl(path).data.publicUrl;
+  }
+  if (isUpload(old)) Promise.resolve(sb.storage.from(IMG_BUCKET).remove([old.split(`/${IMG_BUCKET}/`)[1]])).catch(() => {});
+  return url;
+}
+
 // ============================================================================ routes
 const routes = [
   [/^#\/connexion$/, viewLogin, true],
@@ -142,6 +187,22 @@ main.addEventListener("submit", async (e) => {
   if (form.dataset.confirm && !(await confirmBox(form.dataset.confirm, form.dataset.confirmOk || "Confirmer"))) return;
   const btn = e.submitter || form.querySelector("[type=submit]");
   try { await busy(btn, () => fn(form, e)); } catch (err) { toast(err.message, "error"); }
+});
+main.addEventListener("change", (e) => {
+  const inp = e.target.closest("[data-imgpick] input[type=file]");
+  if (inp) { takeImage(inp.form, inp.files[0]); inp.value = ""; }
+});
+main.addEventListener("paste", (e) => {
+  const form = e.target.closest?.("form.ideaform");
+  const file = form && [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+  if (!file) return;
+  e.preventDefault();
+  takeImage(form, file);
+  toast("Image ajoutée à l'idée");
+});
+main.addEventListener("click", (e) => {
+  const b = e.target.closest(".imgpick__remove");
+  if (b) { e.preventDefault(); setFormImage(b.form, null); }
 });
 let inputTimer;
 main.addEventListener("input", (e) => {
@@ -420,6 +481,15 @@ function ideaForm(i = {}, { submit = "Ajouter à la liste", cancel = false, rene
   return html`
     ${field({ name: "title", label: "Idée", value: i.title, required: true, placeholder: "Ex. Un bon livre de cuisine italienne", attrs: 'autocomplete="off" maxlength="200"' })}
     ${field({ name: "details", label: "Précisions", type: "textarea", value: i.details, placeholder: "Taille, couleur, référence… (facultatif)" })}
+    <div class="field field--image"><span class="field__label">Image</span>
+      <div class="imgpick" data-imgpick>
+        <img class="imgpick__img" alt="" src="${isUpload(i.preview_image) ? i.preview_image : ""}" ${raw(isUpload(i.preview_image) ? "" : "hidden")}>
+        <div class="imgpick__btns">
+          <label class="btn btn--small imgpick__choose">${icon("plus")} <span>${isUpload(i.preview_image) ? "Changer l'image" : "Ajouter une image"}</span><input type="file" accept="image/*" hidden></label>
+          <button type="button" class="btn btn--small btn--ghost imgpick__remove" ${raw(isUpload(i.preview_image) ? "" : "hidden")}>Retirer</button>
+        </div>
+        <p class="field__help">Ou copiez une image (capture, photo d'un site…) et collez-la dans le formulaire avec Ctrl+V. Facultatif.</p>
+      </div></div>
     ${field({ name: "url", label: "Lien", value: i.url, placeholder: "https://… (facultatif)", attrs: 'inputmode="url"' })}
     ${field({ name: "price", label: "Prix indicatif", value: i.price, placeholder: "≈ 30 € (facultatif)" })}
     ${field({ name: "favorite", label: "J'en rêve", type: "checkbox", value: i.favorite })}
@@ -454,9 +524,9 @@ function ideaCard(i, ctx, { ownerView = false, review = false } = {}) {
   if (ownerView && !review && i.year < SEASON) actions = html`<button class="btn btn--small" data-act="keep" data-id="${i.id}">${icon("check")} Garder pour ${SEASON}</button>`;
   return html`<li class="${cls}" id="idea-${i.id}"><div class="tag__paper">
     <div class="tag__body">
-      ${i.preview_image ? html`<a class="tag__thumb" href="${i.url}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true"><img src="${i.preview_image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()"></a>` : ""}
+      ${i.preview_image ? html`<a class="tag__thumb${isUpload(i.preview_image) ? " tag__thumb--photo" : ""}" href="${isUpload(i.preview_image) || !i.url ? i.preview_image : i.url}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true"><img src="${i.preview_image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()"></a>` : ""}
       <p class="tag__title">${i.favorite ? html`<span class="tag__fav" title="J'en rêve">${icon("heart")}</span>` : ""}${i.title}</p>
-      ${i.details ? html`<p class="tag__details">${raw(esc(i.details).replace(/\n/g, "<br>"))}</p>` : ""}
+      ${i.details ? html`<p class="tag__details">${raw(esc(i.details).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40)}${u.length > 48 ? "…" : ""}</a>`).replace(/\n/g, "<br>"))}</p>` : ""}
       <p class="tag__meta">
         ${i.url ? html`<a class="chip chip--link" href="${i.url}" target="_blank" rel="noopener noreferrer">${icon("link")} ${domain(i.url)}</a>` : ""}
         ${i.price ? html`<span class="chip">${i.price}</span>` : ""}
@@ -492,7 +562,11 @@ function bindIdeaActions(ctx, ideasById, { after = refresh, ownerView = false } 
     const i = ideasById[form.dataset.id];
     const d = formData(form);
     const url = normUrl(d.url);
-    const preview = url && url !== i.url ? await linkPreview(url) : url ? i.preview_image : "";
+    const up = await saveFormImage(form, ctx.family.id, isUpload(i.preview_image) ? i.preview_image : "");
+    const preview = up ? up
+      : up === undefined && isUpload(i.preview_image) ? i.preview_image
+      : !url ? ""
+      : url === i.url && !isUpload(i.preview_image) ? i.preview_image : await linkPreview(url);
     await rpc("update_idea", { p_id: i.id, p_title: d.title, p_details: d.details, p_url: url, p_price: d.price,
       p_favorite: !!d.favorite, p_preview: preview, p_renew: !!d.renew });
     toast(d.renew ? `Modifiée et rangée dans votre liste ${SEASON}` : "Idée modifiée");
@@ -522,10 +596,10 @@ async function viewMember(famId, memberId) {
   state.handlers["add-idea"] = async (form) => {
     const d = formData(form);
     const url = normUrl(d.url);
-    const preview = await linkPreview(url);
+    const preview = (await saveFormImage(form, ctx.family.id)) || await linkPreview(url);
     await rpc("add_idea", { p_recipient: r.id, p_title: d.title, p_details: d.details, p_url: url, p_price: d.price,
       p_favorite: !!d.favorite, p_preview: preview });
-    form.reset();
+    form.reset(); setFormImage(form, null); form._img = null;
     if (ownerView) toast(`« ${d.title.slice(0, 50)} » est dans votre liste. Vous pouvez l'oublier 🎁`);
     else toast(isSurpriseFor(r) ? `Suggestion ajoutée : ${r.name} ne la verra pas` : "Idée ajoutée");
     await refresh();
