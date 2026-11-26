@@ -1,6 +1,6 @@
 // Cadeaux de Noël — application (pages statiques + Supabase).
-import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261117182212";
-import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261117182212";
+import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261126201155";
+import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261126201155";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "cadeaux-de-noel" },
@@ -117,6 +117,11 @@ async function saveFormImage(form, famId, old = "") {
   if (isUpload(old)) Promise.resolve(sb.storage.from(IMG_BUCKET).remove([old.split(`/${IMG_BUCKET}/`)[1]])).catch(() => {});
   return url;
 }
+
+// Idées réservées puis retirées de sa liste par la personne : on prévient celui qui s'en occupe.
+const SEEN_KEY = "cadeaux-retirees-vues";
+const seenRemoved = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); } catch { return new Set(); } };
+const markRemovedSeen = (id) => { try { const s = seenRemoved(); s.add(+id); localStorage.setItem(SEEN_KEY, JSON.stringify([...s])); } catch {} };
 
 // ============================================================================ routes
 const routes = [
@@ -405,7 +410,7 @@ async function viewFamily(famId) {
     rpc("my_count", { p_member: ctx.me.id }),
     q(sb.from("assignments").select("round, giver_id, receiver_id, draws!inner(id, title, budget, year, family_id, created_at)")
       .eq("draws.family_id", famId).eq("draws.year", SEASON)),
-    q(sb.from("reservations").select("status, owner_id, reservation_participants(member_id), ideas!inner(family_id, year)")
+    q(sb.from("reservations").select("status, owner_id, reservation_participants(member_id), ideas!inner(id, title, archived, recipient_id, family_id, year)")
       .eq("ideas.family_id", famId).gte("ideas.year", SEASON)),
     rpc("advent_calendar", { p_family: famId }),
   ]);
@@ -416,6 +421,9 @@ async function viewFamily(famId) {
   });
   const mineRes = resv.filter((r) => r.owner_id === ctx.me.id || r.reservation_participants.some((p) => p.member_id === ctx.me.id));
   const todo = mineRes.filter((r) => r.status !== "bought").length;
+  const seen = seenRemoved();
+  const removed = mineRes.filter((r) => r.ideas.archived && !seen.has(r.ideas.id));
+  state.handlers["removed-ok"] = async (el) => { markRemovedSeen(el.dataset.id); await refresh(); };
   const groups = {};
   assigns.forEach((a) => {
     const k = a.draws.id + a.giver_id;
@@ -443,6 +451,12 @@ async function viewFamily(famId) {
     <section class="hello"><h1 class="hello__title">Bonjour ${ctx.me.name}</h1>
       <p class="hello__sub">${days === 0 ? "C'est Noël aujourd'hui 🎄" : days === 1 ? "Noël, c'est demain." :
         days <= 60 ? `Plus que ${days} jours avant Noël.` : `Noël ${SEASON} est dans ${days} jours : le temps de remplir sa liste.`}</p></section>
+    ${removed.map((r) => { const who = ctx.byId[r.ideas.recipient_id]?.name || "La personne";
+      return html`<div class="notice notice--alert" role="alert">${icon("bell")}
+        <div class="notice__body"><p><strong>${who} a retiré « ${r.ideas.title} » de sa liste.</strong>
+          ${r.status === "bought" ? "Vous l'aviez déjà acheté : à vous de voir si vous l'offrez quand même." : "Vous vous en occupiez : vérifiez avant de l'acheter."}</p>
+          <div class="notice__actions"><a class="btn btn--small" href="#/f/${famId}/achats">Voir dans « À acheter »</a>
+            <button class="btn btn--small btn--ghost" data-act="removed-ok" data-id="${r.ideas.id}">Compris</button></div></div></div>`; })}
     <section class="mine">
       <a class="mine__card" href="#/f/${famId}/p/${ctx.me.id}">${avatar(ctx.me, "lg")}
         <span class="mine__text"><strong>Ma liste ${SEASON}</strong>
@@ -693,23 +707,32 @@ async function viewPurchases(famId) {
   const rows = await q(sb.from("reservations").select("*, reservation_participants(member_id), ideas!inner(*)")
     .eq("ideas.family_id", famId).gte("ideas.year", SEASON));
   const mine = rows.filter((r) => r.owner_id === ctx.me.id || r.reservation_participants.some((p) => p.member_id === ctx.me.id))
-    .sort((a, b) => (a.status === "bought") - (b.status === "bought") || (ctx.byId[a.ideas.recipient_id]?.name || "").localeCompare(ctx.byId[b.ideas.recipient_id]?.name || ""));
+    .sort((a, b) => b.ideas.archived - a.ideas.archived || (a.status === "bought") - (b.status === "bought") || (ctx.byId[a.ideas.recipient_id]?.name || "").localeCompare(ctx.byId[b.ideas.recipient_id]?.name || ""));
   state.handlers.toggle = async (el) => {
     const msg = await rpc("reservation_action", { p_idea: +el.dataset.id, p_action: "bought" });
     toast(msg); await refresh();
   };
+  state.handlers.release = async (el) => {
+    const msg = await rpc("reservation_action", { p_idea: +el.dataset.id, p_action: el.dataset.how });
+    markRemovedSeen(el.dataset.id); toast(msg); await refresh();
+  };
+  state.handlers["removed-ok"] = async (el) => { markRemovedSeen(el.dataset.id); toast("C'est noté"); await refresh(); };
+  const seen = seenRemoved();
   return html`<header class="pagehead"><h1 class="pagehead__title">À acheter</h1>
       <p class="pagehead__sub">Les cadeaux dont vous vous occupez. Cochez-les une fois achetés.</p></header>
     ${mine.length ? html`<section class="block"><ul class="rows">${mine.map((r) => {
       const i = r.ideas, rec = ctx.byId[i.recipient_id], done = r.status === "bought";
-      return html`<li class="row${done ? " row--done" : ""}">
+      return html`<li class="row${done ? " row--done" : ""}${i.archived ? " row--removed" : ""}">
         <button class="check" data-act="toggle" data-id="${i.id}" aria-pressed="${done ? "true" : "false"}" aria-label="${done ? "Marquer comme pas encore acheté" : "Marquer comme acheté"}">${icon("check")}</button>
         ${i.preview_image ? html`<img class="row__thumb" src="${i.preview_image}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
         <div class="row__body"><p class="row__title">${i.title}</p><p class="row__meta">Pour <a href="#/f/${famId}/p/${rec?.id}">${rec?.name}</a>
           ${i.price ? html`<span class="chip">${i.price}</span>` : ""}
           ${i.url ? html`<a class="chip chip--link" href="${i.url}" target="_blank" rel="noopener noreferrer">${icon("link")} ${domain(i.url)}</a>` : ""}
           ${i.archived ? html`<span class="chip chip--warn">Retirée de sa liste</span>` : ""}
-          ${r.owner_id !== ctx.me.id ? html`<span class="chip">avec ${ctx.byId[r.owner_id]?.name || "quelqu'un"}</span>` : ""}</p></div></li>`;
+          ${r.owner_id !== ctx.me.id ? html`<span class="chip">avec ${ctx.byId[r.owner_id]?.name || "quelqu'un"}</span>` : ""}</p>
+          ${i.archived ? html`<p class="row__warn">${rec?.name || "La personne"} a retiré cette idée de sa liste${done ? " après votre achat" : ""}. ${done ? "Vous pouvez l'offrir quand même ou la garder pour une autre occasion." : "Mieux vaut ne pas l'acheter, ou lui en parler discrètement."}</p>
+            <div class="row__actions">${done ? "" : html`<button class="btn btn--small" data-act="release" data-how="${r.owner_id === ctx.me.id ? "release" : "leave"}" data-id="${i.id}" data-confirm="Ne plus vous occuper de « ${i.title} » ? L'idée disparaîtra de votre page." data-confirm-ok="Oui, je laisse tomber">Je laisse tomber</button>`}
+              ${seen.has(i.id) ? "" : html`<button class="btn btn--small btn--ghost" data-act="removed-ok" data-id="${i.id}">Compris, je la garde</button>`}</div>` : ""}</div></li>`;
     })}</ul></section>`
     : html`<div class="empty"><p>Vous n'avez encore rien réservé. Ouvrez la liste de quelqu'un et choisissez « Je m'en occupe ».</p>
         <a class="btn btn--primary" href="#/f/${famId}">Voir les listes</a></div>`}`;

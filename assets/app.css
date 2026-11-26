@@ -211,6 +211,14 @@ img { max-width: 100%; }
 .listhead__sub { color: var(--muted); margin-top: 6px; max-width: 58ch; }
 
 .notice { margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
+.notice--alert { border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.notice--alert > .icon { color: var(--accent); flex: none; margin-top: 2px; }
+.notice__body { display: grid; gap: 10px; }
+.notice__body p { margin: 0; }
+.notice__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.row--removed { border-left: 4px solid var(--accent); }
+.row__warn { margin: 6px 0 0; color: var(--accent); font-size: .92rem; }
+.row__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .notice--santa { border: 1.5px dashed var(--accent); color: var(--text); }
 .notice--santa .icon { color: var(--accent); }
 .notice--key { display: grid; gap: 8px; border-color: var(--gold); }
