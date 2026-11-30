@@ -589,4 +589,5 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .hl--r { color: #C40000; }
 .hl--g { color: #2E7D32; }
 .hl--o { color: #E8661C; }
+.hl--s { color: #6B6B6B; }
 .advent-view__body { max-height: calc(92dvh - 60px); overflow-y: auto; }

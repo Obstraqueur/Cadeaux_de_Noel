@@ -1,6 +1,6 @@
 // Cadeaux de Noël — application (pages statiques + Supabase).
-import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261126201155";
-import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261126201155";
+import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261130080225";
+import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261130080225";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "cadeaux-de-noel" },
@@ -796,10 +796,13 @@ async function viewDraws(famId) {
 
 // ============================================================================ calendrier de l'Avent
 async function signedUrls(paths) {
-  const list = [...new Set(paths.filter(Boolean))];
-  if (!list.length) return {};
+  const all = [...new Set(paths.filter(Boolean))];
+  // Images publiées avec le site (couvertures des cases) : utilisées telles quelles.
+  const out = Object.fromEntries(all.filter((p) => /^(assets\/|https?:)/.test(p)).map((p) => [p, p]));
+  const list = all.filter((p) => !out[p]);
+  if (!list.length) return out;
   const { data } = await sb.storage.from("avent").createSignedUrls(list, 3600);
-  return Object.fromEntries((data || []).filter((x) => x.signedUrl).map((x) => [x.path, x.signedUrl]));
+  return Object.assign(out, Object.fromEntries((data || []).filter((x) => x.signedUrl).map((x) => [x.path, x.signedUrl])));
 }
 
 async function viewAdvent(famId) {
@@ -831,13 +834,13 @@ async function viewAdvent(famId) {
 }
 
 // Texte légèrement balisé des cases : paragraphes séparés par une ligne vide, « ^ » = centré,
-// **gras**, _italique_, {b|bleu} {r|rouge} {g|vert} {o|orange}.
+// **gras**, _italique_, {b|bleu} {r|rouge} {g|vert} {o|orange} {s|gris : références}.
 function richText(text) {
   return (text || "").split(/\n\s*\n/).filter((p) => p.trim()).map((p) => {
     let center = false;
     if (p.startsWith("^")) { center = true; p = p.slice(1); }
     let h = esc(p.trim())
-      .replace(/\{([brgo])\|([\s\S]+?)\}/g, '<span class="hl hl--$1">$2</span>')
+      .replace(/\{([brgos])\|([\s\S]+?)\}/g, '<span class="hl hl--$1">$2</span>')
       .replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(«>])_([\s\S]+?)_(?=$|[\s.,;:!?)»<])/g, "$1<em>$2</em>")
       .replace(/\n/g, "<br>");
