@@ -1,6 +1,6 @@
 // Cadeaux de Noël — application (pages statiques + Supabase).
-import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261130080225";
-import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261130080225";
+import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261203211922";
+import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261203211922";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "cadeaux-de-noel" },
@@ -437,7 +437,7 @@ async function viewFamily(famId) {
   const adventSoon = !adventToday && advent.find((d) => d.day > today);
   const adventUrls = adventToday ? await signedUrls(advent.filter((d) => d.open).flatMap((d) => [d.cover, d.inside])) : {};
   if (adventToday) onPaint(() => setupAdventViewer(advent.map((d) => (d.open
-    ? { date: frDate(d.day, { weekday: "long", day: "numeric", month: "long" }), title: d.title, img: adventUrls[d.inside] || "", text: d.text } : null))));
+    ? { day: d.day, date: frDate(d.day, { weekday: "long", day: "numeric", month: "long" }), title: d.title, img: adventUrls[d.inside] || "", text: d.text } : null))));
   const days = daysUntilChristmas();
   const others = ctx.members.filter((m) => m.id !== ctx.me.id);
   const person = (m) => {
@@ -813,7 +813,7 @@ async function viewAdvent(famId) {
   const urls = await signedUrls(days.filter((d) => d.open).flatMap((d) => [d.cover, d.inside]));
   const preview = days.some((d) => d.preview);
   state.handlers["test-off"] = async () => { await rpc("advent_test_mode", { p_family: famId, p_on: false }); toast("Mode test coupé : les cases s'ouvriront le jour venu."); await refresh(); };
-  const viewer = days.map((d) => (d.open ? { date: frDate(d.day, { weekday: "long", day: "numeric", month: "long" }), title: d.title, img: urls[d.inside] || "", text: d.text } : null));
+  const viewer = days.map((d) => (d.open ? { day: d.day, date: frDate(d.day, { weekday: "long", day: "numeric", month: "long" }), title: d.title, img: urls[d.inside] || "", text: d.text } : null));
   onPaint(() => setupAdventViewer(viewer));
   return html`<header class="pagehead"><h1 class="pagehead__title">Calendrier de l'Avent</h1>
       <p class="pagehead__sub">Une case par jour jusqu'à Noël. Les cases s'ouvrent le jour venu, pas avant.</p></header>
@@ -868,6 +868,26 @@ const adventDialog = () => html`<dialog class="advent-view" id="advent-view"><di
     <form method="dialog"><button class="iconbtn" aria-label="Fermer">✕</button></form></div>
     <div class="advent-view__body"></div></dialog>`;
 
+// Pages du livret publiées (chiffrées) avec le calendrier public ; clés données par advent_cards le jour venu.
+const BOOK_SITE = "https://obstraqueur.github.io/Calendrier_Avent/";
+let bookCards = null;
+const bookCache = {};
+async function bookPages(day) {
+  if (!day || !crypto.subtle) return null;
+  bookCards ||= rpc("advent_cards", { p_lang: "fr" }).catch(() => []);
+  const c = (await bookCards).find((x) => x.day === day && x.key);
+  if (!c) return null;
+  if (bookCache[day]) return bookCache[day];
+  const key = await crypto.subtle.importKey("raw", Uint8Array.from(atob(c.key), (ch) => ch.charCodeAt(0)), "AES-GCM", false, ["decrypt"]);
+  const urls = [];
+  for (let n = 1; n <= c.pages; n++) {
+    const raw = new Uint8Array(await (await fetch(`${BOOK_SITE}assets/avent/${day.slice(0, 4)}/fr/${day}-${n}.bin`)).arrayBuffer());
+    const img = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, key, raw.slice(12));
+    urls.push(URL.createObjectURL(new Blob([img], { type: "image/webp" })));
+  }
+  return (bookCache[day] = urls);
+}
+
 function setupAdventViewer(days) {
   const view = document.getElementById("advent-view");
   if (!view) return;
@@ -881,6 +901,16 @@ function setupAdventViewer(days) {
     const body = view.querySelector(".advent-view__body");
     body.innerHTML = "";
     if (d.img) { const im = new Image(); im.src = d.img; im.alt = d.title || ""; body.appendChild(im); }
+    // Les vraies pages du livret quand elles existent (calendrier public), sinon le texte.
+    const shown = cur;
+    bookPages(d.day).then((pages) => {
+      if (!pages || cur !== shown) return;
+      body.querySelector(".meditation")?.remove();
+      for (const [n, url] of pages.entries()) {
+        const im = new Image(); im.src = url; im.alt = `${d.title || ""} — ${n + 1}/${pages.length}`; im.className = "advent-page";
+        body.appendChild(im);
+      }
+    }).catch(() => {});
     if (d.title || d.text) {
       const card = document.createElement("article");
       card.className = "meditation";
