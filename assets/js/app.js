@@ -1,6 +1,6 @@
 // Cadeaux de Noël — application (pages statiques + Supabase).
-import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261203211922";
-import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261203211922";
+import { SUPABASE_URL, SUPABASE_KEY, LINK_PREVIEW } from "./config.js?v=20261219200813";
+import { html, raw, esc, icon, avatar, plural, domain, frDate, toast, confirmBox, field, formData, busy } from "./ui.js?v=20261219200813";
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, storageKey: "cadeaux-de-noel" },
@@ -408,8 +408,8 @@ async function viewFamily(famId) {
   const [ideas, myCount, assigns, resv, advent] = await Promise.all([
     q(sb.from("ideas").select("id, recipient_id, reservations(idea_id)").eq("family_id", famId).eq("archived", false).gte("year", SEASON)),
     rpc("my_count", { p_member: ctx.me.id }),
-    q(sb.from("assignments").select("round, giver_id, receiver_id, draws!inner(id, title, budget, year, family_id, created_at)")
-      .eq("draws.family_id", famId).eq("draws.year", SEASON)),
+    q(sb.from("assignments").select("draws!inner(id, year, family_id)")
+      .eq("draws.family_id", famId).eq("draws.year", SEASON).limit(1)),
     q(sb.from("reservations").select("status, owner_id, reservation_participants(member_id), ideas!inner(id, title, archived, recipient_id, family_id, year)")
       .eq("ideas.family_id", famId).gte("ideas.year", SEASON)),
     rpc("advent_calendar", { p_family: famId }),
@@ -424,11 +424,6 @@ async function viewFamily(famId) {
   const seen = seenRemoved();
   const removed = mineRes.filter((r) => r.ideas.archived && !seen.has(r.ideas.id));
   state.handlers["removed-ok"] = async (el) => { markRemovedSeen(el.dataset.id); await refresh(); };
-  const groups = {};
-  assigns.forEach((a) => {
-    const k = a.draws.id + a.giver_id;
-    (groups[k] ||= { draw: a.draws, giver: ctx.byId[a.giver_id], receivers: [] }).receivers.push(ctx.byId[a.receiver_id]);
-  });
   const adventPreview = advent.some((d) => d.preview);
   // Case mise en avant : celle du jour ; en mode test (ou après le début), la dernière case ouverte.
   const adventToday = advent.find((d) => d.day === today)
@@ -475,11 +470,8 @@ async function viewFamily(famId) {
         : !advent.length && ctx.isAdmin ? html`<a class="mine__card mine__card--advent" href="#/f/${famId}/avent/gestion"><span class="mine__icon">${icon("star")}</span>
           <span class="mine__text"><strong>Calendrier de l'Avent ${SEASON}</strong><span>Pas encore prêt : ajoutez les images des cases</span></span>
           <span class="mine__cta">Préparer</span></a>` : ""}
-      ${Object.values(groups).map((g) => html`<div class="santa">
-        <span class="santa__label">${g.draw.title}${g.giver?.id !== ctx.me.id ? `, pour ${g.giver?.name}` : ""}</span>
-        <span class="santa__name">${g.giver?.id === ctx.me.id ? "Vous offrez à" : `${g.giver?.name} offre à`}</span>
-        <span class="santa__list">${g.receivers.map((r) => html`<a class="santa__who" href="#/f/${famId}/p/${r.id}">${avatar(r, "sm")} ${r.name}</a>`)}</span>
-        ${g.draw.budget ? html`<span class="santa__budget">Budget conseillé : ${g.draw.budget} par cadeau</span>` : ""}</div>`)}
+      ${assigns.length ? html`<a class="mine__card mine__card--soft" href="#/f/${famId}/amis-secrets"><span class="mine__icon">${icon("dice")}</span>
+        <span class="mine__text"><strong>Amis secrets</strong><span>Le tirage est fait. Allez voir en toute discrétion.</span></span></a>` : ""}
     </section>
     ${ctx.managed.length ? html`<section class="block"><h2 class="block__title">Les listes que vous tenez</h2>
       <div class="people">${ctx.managed.map(person)}</div></section>` : ""}
@@ -679,22 +671,17 @@ async function viewMember(famId, memberId) {
   const taken = current.filter((i) => one(i.reservations));
   const isMine = (i) => { const res = one(i.reservations);
     return res.owner_id === ctx.me.id || (res.reservation_participants || []).some((p) => p.member_id === ctx.me.id); };
-  const takenMine = taken.filter(isMine), takenOthers = taken.filter((i) => !isMine(i));
+  const takenMine = taken.filter(isMine);
   const byId = Object.fromEntries(all.map((i) => [i.id, i]));
   bindIdeaActions(ctx, byId);
-  const santa = await q(sb.from("assignments").select("draws!inner(title, budget, year, family_id)")
-    .eq("giver_id", ctx.me.id).eq("receiver_id", r.id).eq("draws.year", SEASON));
   return html`${head}
-    ${santa.length ? html`<p class="notice notice--santa">${icon("dice")} ${r.name} est votre ami secret (${santa[0].draws.title}${santa[0].draws.budget ? `, budget ${santa[0].draws.budget}` : ""}).</p>` : ""}
     ${adder}
     <section class="block"><h2 class="block__title">Idées disponibles</h2>
       ${free.length ? html`<ul class="tags" id="ideas">${free.map((i) => ideaCard(i, ctx))}</ul>`
         : html`<div class="empty"><p>Aucune idée libre pour l'instant. Suggérez-en une ci-dessus.</p></div>`}</section>
     ${takenMine.length ? html`<section class="block"><h2 class="block__title">Vous vous en occupez <span class="count">${takenMine.length}</span></h2>
       <ul class="tags tags--taken">${takenMine.map((i) => ideaCard(i, ctx))}</ul></section>` : ""}
-    ${takenOthers.length ? html`<section class="block"><details class="older"><summary class="block__title">Déjà prises par d'autres <span class="count">${takenOthers.length}</span></summary>
-      <p class="older__hint">Réservées ou achetées par quelqu'un d'autre. Cachées pour ne pas encombrer la liste.</p>
-      <ul class="tags tags--taken">${takenOthers.map((i) => ideaCard(i, ctx))}</ul></details></section>` : ""}
+
     ${older.length ? html`<section class="block"><details class="older"><summary class="block__title">Idées des années précédentes <span class="count">${older.length}</span></summary>
       <p class="older__hint">Jamais offertes. Elles peuvent encore faire plaisir, mais vérifiez qu'elles sont toujours d'actualité.</p>
       <ul class="tags tags--older">${older.map((i) => ideaCard(i, ctx))}</ul></details></section>` : ""}`;
@@ -753,7 +740,7 @@ async function viewDraws(famId) {
     const participants = fd.getAll("participants");
     const res = await rpc("run_draw", { p_family: famId, p_title: fd.get("title"), p_budget: fd.get("budget"),
       p_rounds: +fd.get("rounds"), p_participants: participants });
-    let text = "Tirage effectué ! Chacun découvre ses amis secrets sur l'accueil.";
+    let text = "Tirage effectué ! Chacun découvre ses amis secrets dans l'onglet « Amis secrets ».";
     if (res.relaxed?.length) text += ` Impossible de tout respecter : on a seulement assoupli « ${res.relaxed.join(" », « ")} ».`;
     toast(text); await refresh();
   };
